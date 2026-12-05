@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --color-istqb-navy: #003764;
+  --color-istqb-navy-dark: #002647;
+  --color-istqb-red: #C10230;
+  --color-istqb-red-dark: #9B0226;
+}
+
+body {
+  font-family: var(--font-sans);
+}
