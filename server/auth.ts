@@ -7,6 +7,7 @@ export interface AuthUser {
   email: string;
   name: string;
   avatar_url: string;
+  phone: string;
   role: 'admin' | 'student';
 }
 
@@ -92,7 +93,7 @@ export function attachUser(req: Request, _res: Response, next: NextFunction) {
   if (!decoded?.uid) return next();
 
   const user = db
-    .prepare('SELECT id, email, name, avatar_url, role FROM users WHERE id = ?')
+    .prepare('SELECT id, email, name, avatar_url, phone, role FROM users WHERE id = ?')
     .get(decoded.uid) as AuthUser | undefined;
 
   if (user) {
@@ -139,7 +140,7 @@ export function upsertGoogleUser(profile: {
     ).run(profile.googleId, normalizedEmail, profile.name, profile.avatarUrl, finalRole, existing.id);
 
     return db
-      .prepare('SELECT id, email, name, avatar_url, role FROM users WHERE id = ?')
+      .prepare('SELECT id, email, name, avatar_url, phone, role FROM users WHERE id = ?')
       .get(existing.id) as unknown as AuthUser;
   }
 
@@ -148,7 +149,7 @@ export function upsertGoogleUser(profile: {
     .run(profile.googleId, normalizedEmail, profile.name, profile.avatarUrl, role);
 
   return db
-    .prepare('SELECT id, email, name, avatar_url, role FROM users WHERE id = ?')
+    .prepare('SELECT id, email, name, avatar_url, phone, role FROM users WHERE id = ?')
     .get(Number(res.lastInsertRowid)) as unknown as AuthUser;
 }
 

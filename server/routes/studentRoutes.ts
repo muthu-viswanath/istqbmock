@@ -602,3 +602,17 @@ studentRouter.get('/history', (req, res) => {
 
   res.json({ history });
 });
+
+studentRouter.put('/profile', (req, res) => {
+  const userId = req.user!.id;
+  const phone = String(req.body?.phone || '').trim();
+  if (!/^[+\d\s()-]{7,20}$/.test(phone)) {
+    return res.status(400).json({ error: 'Please enter a valid mobile number (7–20 digits).' });
+  }
+
+  db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(phone, userId);
+  const user = db
+    .prepare('SELECT id, email, name, avatar_url, phone, role FROM users WHERE id = ?')
+    .get(userId);
+  res.json({ user });
+});

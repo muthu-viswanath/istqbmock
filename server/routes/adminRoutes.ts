@@ -210,12 +210,32 @@ adminRouter.get('/overview', (_req, res) => {
       };
     });
 
+  const registeredStudents = db
+    .prepare(`
+      SELECT
+        u.id,
+        u.name,
+        u.email,
+        u.phone,
+        u.avatar_url,
+        u.created_at,
+        COUNT(CASE WHEN ta.status != 'in_progress' THEN 1 END) as attempts_count,
+        ROUND(AVG(CASE WHEN ta.status != 'in_progress' THEN ta.score_percentage END), 1) as avg_score
+      FROM users u
+      LEFT JOIN test_attempts ta ON ta.user_id = u.id
+      WHERE u.role = 'student'
+      GROUP BY u.id
+      ORDER BY u.created_at DESC, u.name ASC
+    `)
+    .all();
+
   res.json({
     stats,
     recentAttempts,
     chapterTestPerformance,
     simulatorPerformance,
     chapterParticipation,
+    registeredStudents,
   });
 });
 

@@ -26,6 +26,7 @@ export function initDatabase() {
       email TEXT UNIQUE NOT NULL,
       name TEXT NOT NULL,
       avatar_url TEXT DEFAULT '',
+      phone TEXT DEFAULT '',
       role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('admin', 'student')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -125,6 +126,9 @@ export function initDatabase() {
   }
   if (!hasColumn('test_attempts', 'simulator_number')) {
     db.exec('ALTER TABLE test_attempts ADD COLUMN simulator_number INTEGER;');
+  }
+  if (!hasColumn('users', 'phone')) {
+    db.exec("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT '';");
   }
 }
 

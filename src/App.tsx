@@ -131,7 +131,10 @@ function AppContent() {
           <div className="min-h-screen bg-slate-50">
             <Navbar user={user} onLogout={handleLogout} />
             <Routes>
-              <Route path="/dashboard" element={<StudentDashboard user={user} />} />
+              <Route
+                path="/dashboard"
+                element={<StudentDashboard user={user} onUserUpdated={(u) => setUser(u)} />}
+              />
               <Route path="/results/:attemptId" element={<ResultPage />} />
               <Route
                 path="/admin"

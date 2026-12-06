@@ -3,6 +3,7 @@ export interface User {
   email: string;
   name: string;
   avatar_url: string;
+  phone?: string;
   role: 'admin' | 'student';
 }
 
@@ -164,6 +165,17 @@ export interface ChapterStudentScoresResponse {
   }>;
 }
 
+export interface RegisteredStudent {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  avatar_url: string;
+  created_at: string;
+  attempts_count: number;
+  avg_score: number | null;
+}
+
 export interface AdminOverview {
   stats: {
     total_chapters: number;
@@ -175,6 +187,7 @@ export interface AdminOverview {
   chapterTestPerformance?: ChapterTestPerfItem[];
   simulatorPerformance?: SimulatorPerfItem[];
   chapterParticipation?: ChapterParticipationItem[];
+  registeredStudents?: RegisteredStudent[];
   recentAttempts: Array<{
     id: number;
     status: string;

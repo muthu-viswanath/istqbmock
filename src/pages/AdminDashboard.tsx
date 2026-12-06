@@ -21,6 +21,7 @@ import {
   ExternalLink,
   Menu,
   ChevronRight,
+  Phone,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import { ChapterParticipationPie } from '../components/ChapterParticipationPie';
@@ -41,6 +42,7 @@ export function AdminDashboard() {
   const [activeNav, setActiveNav] = useState<'dashboard' | number>('dashboard');
   const [chapterTab, setChapterTab] = useState<ChapterSectionTab>('tests');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [studentSearch, setStudentSearch] = useState('');
 
   // Chapter-scoped data
   const [tests, setTests] = useState<MockTest[]>([]);
@@ -462,6 +464,105 @@ export function AdminDashboard() {
               {overview?.chapterParticipation && overview.chapterParticipation.length > 0 && (
                 <ChapterParticipationPie items={overview.chapterParticipation} />
               )}
+
+              {/* Registered Students */}
+              <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <h2 className="text-base font-extrabold text-slate-900">Registered Students</h2>
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
+                      {overview?.registeredStudents?.length ?? 0}
+                    </span>
+                  </div>
+                  <div className="relative w-full sm:w-64">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={studentSearch}
+                      onChange={(e) => setStudentSearch(e.target.value)}
+                      placeholder="Search name, email, or phone..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-9 pr-3 text-xs text-slate-900 outline-none transition focus:border-[#003764] focus:bg-white focus:ring-2 focus:ring-[#003764]/15"
+                    />
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-slate-200 bg-slate-50 text-xs font-bold uppercase tracking-wider text-slate-500">
+                      <tr>
+                        <th className="px-5 py-3">Student</th>
+                        <th className="px-5 py-3">Email ID</th>
+                        <th className="px-5 py-3">Mobile Number</th>
+                        <th className="px-5 py-3 hidden md:table-cell">Joined</th>
+                        <th className="px-5 py-3 text-center">Tests</th>
+                        <th className="px-5 py-3 text-right">Avg Score</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {(() => {
+                        const q = studentSearch.trim().toLowerCase();
+                        const filtered = (overview?.registeredStudents ?? []).filter(
+                          (st) =>
+                            !q ||
+                            st.name.toLowerCase().includes(q) ||
+                            st.email.toLowerCase().includes(q) ||
+                            (st.phone && st.phone.toLowerCase().includes(q))
+                        );
+                        if (filtered.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={6} className="px-5 py-8 text-center text-sm text-slate-500">
+                                {studentSearch.trim()
+                                  ? 'No registered students match your search.'
+                                  : 'No registered students yet.'}
+                              </td>
+                            </tr>
+                          );
+                        }
+                        return filtered.map((st) => (
+                          <tr key={st.id} className="hover:bg-slate-50/70">
+                            <td className="px-5 py-3">
+                              <div className="flex items-center gap-2.5">
+                                {st.avatar_url ? (
+                                  <img
+                                    src={st.avatar_url}
+                                    alt={st.name}
+                                    className="h-8 w-8 rounded-full object-cover border border-slate-200"
+                                  />
+                                ) : (
+                                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#003764]/10 text-xs font-extrabold text-[#003764]">
+                                    {st.name.charAt(0).toUpperCase()}
+                                  </div>
+                                )}
+                                <span className="font-bold text-slate-900">{st.name}</span>
+                              </div>
+                            </td>
+                            <td className="px-5 py-3 text-xs text-slate-600">{st.email}</td>
+                            <td className="px-5 py-3 text-xs">
+                              {st.phone ? (
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                                  <Phone className="h-3.5 w-3.5 text-emerald-600" />
+                                  {st.phone}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 italic">Not provided</span>
+                              )}
+                            </td>
+                            <td className="px-5 py-3 text-xs text-slate-500 hidden md:table-cell">
+                              {st.created_at ? new Date(st.created_at).toLocaleDateString() : '-'}
+                            </td>
+                            <td className="px-5 py-3 text-center font-bold text-slate-800">
+                              {st.attempts_count}
+                            </td>
+                            <td className="px-5 py-3 text-right font-extrabold text-slate-900">
+                              {st.avg_score !== null ? `${st.avg_score}%` : '-'}
+                            </td>
+                          </tr>
+                        ));
+                      })()}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
 
               {/* Recent Student Attempts */}
               <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">

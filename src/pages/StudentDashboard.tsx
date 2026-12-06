@@ -21,6 +21,7 @@ import {
   Menu,
   X,
   ClipboardList,
+  Phone,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import { PerformanceChart, type ChapterChartGroup } from '../components/PerformanceChart';
@@ -29,11 +30,12 @@ import type { Chapter, ChapterBreakdownItem, SimulatorInfo, TestAttempt, User } 
 
 interface StudentDashboardProps {
   user: User;
+  onUserUpdated?: (user: User) => void;
 }
 
 type ChapterViewTab = 'tests' | 'syllabus' | 'materials' | 'videos';
 
-export function StudentDashboard({ user }: StudentDashboardProps) {
+export function StudentDashboard({ user, onUserUpdated }: StudentDashboardProps) {
   const navigate = useNavigate();
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [simulators, setSimulators] = useState<SimulatorInfo[]>([]);
@@ -47,6 +49,34 @@ export function StudentDashboard({ user }: StudentDashboardProps) {
   const [startingTestId, setStartingTestId] = useState<number | null>(null);
   const [startingSimNum, setStartingSimNum] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [phoneInput, setPhoneInput] = useState(user.phone || '');
+  const [phoneSaving, setPhoneSaving] = useState(false);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
+  const [phonePromptDismissed, setPhonePromptDismissed] = useState(false);
+
+  const handleSavePhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = phoneInput.trim();
+    if (!/^[+\d\s()-]{7,20}$/.test(trimmed)) {
+      setPhoneError('Please enter a valid mobile number (7–20 digits).');
+      return;
+    }
+    setPhoneSaving(true);
+    setPhoneError(null);
+    try {
+      const res = await apiFetch<{ user: User }>('/api/student/profile', {
+        method: 'PUT',
+        body: JSON.stringify({ phone: trimmed }),
+      });
+      onUserUpdated?.(res.user);
+      setPhonePromptDismissed(true);
+    } catch (err) {
+      setPhoneError(err instanceof Error ? err.message : 'Failed to save mobile number.');
+    } finally {
+      setPhoneSaving(false);
+    }
+  };
 
   useEffect(() => {
     Promise.all([
@@ -871,6 +901,73 @@ export function StudentDashboard({ user }: StudentDashboardProps) {
           ) : null}
         </main>
       </div>
+
+      {user.role === 'student' && !user.phone && !phonePromptDismissed && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#003764]/10 text-[#003764]">
+                  <Phone className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900">
+                    Complete Your Contact Details
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Add your mobile number so instructors can reach you if needed.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhonePromptDismissed(true)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePhone} className="mt-5 space-y-4">
+              <div>
+                <label htmlFor="student-phone" className="block text-xs font-bold text-slate-700">
+                  Mobile Number
+                </label>
+                <input
+                  id="student-phone"
+                  type="tel"
+                  value={phoneInput}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  placeholder="+91 98765 43210"
+                  className="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-[#003764] focus:ring-2 focus:ring-[#003764]/20"
+                  autoFocus
+                />
+                {phoneError && (
+                  <p className="mt-1.5 text-xs font-semibold text-[#C10230]">{phoneError}</p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPhonePromptDismissed(true)}
+                  className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Skip for now
+                </button>
+                <button
+                  type="submit"
+                  disabled={phoneSaving}
+                  className="rounded-xl bg-[#003764] px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#00284a] disabled:opacity-60 cursor-pointer"
+                >
+                  {phoneSaving ? 'Saving...' : 'Save Mobile Number'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
