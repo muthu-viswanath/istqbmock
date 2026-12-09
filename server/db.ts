@@ -1,182 +1,220 @@
-import { DatabaseSync } from 'node:sqlite';
-import fs from 'node:fs';
-import path from 'node:path';
+import { MongoClient, type Collection, type Db } from 'mongodb';
 
-const dataDir = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+export interface UserDoc {
+  id: number;
+  google_id: string;
+  email: string;
+  name: string;
+  avatar_url: string;
+  phone: string;
+  role: 'admin' | 'student';
+  created_at: string;
 }
 
-const dbPath = path.join(dataDir, 'istqb_mock.db');
-export const db = new DatabaseSync(dbPath);
-
-db.exec('PRAGMA foreign_keys = ON;');
-db.exec('PRAGMA journal_mode = WAL;');
-
-function hasColumn(table: string, column: string): boolean {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  return cols.some((c) => c.name === column);
+export interface ChapterDoc {
+  id: number;
+  chapter_number: number;
+  title: string;
+  description: string;
+  syllabus_version: string;
+  duration_minutes: number;
+  pass_percentage: number;
+  is_published: number;
+  created_at: string;
 }
 
-export function initDatabase() {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      google_id TEXT UNIQUE,
-      email TEXT UNIQUE NOT NULL,
-      name TEXT NOT NULL,
-      avatar_url TEXT DEFAULT '',
-      phone TEXT DEFAULT '',
-      role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('admin', 'student')),
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS chapters (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      chapter_number INTEGER NOT NULL,
-      title TEXT NOT NULL,
-      description TEXT DEFAULT '',
-      syllabus_version TEXT DEFAULT 'CTFL v4.0',
-      duration_minutes INTEGER NOT NULL DEFAULT 15,
-      pass_percentage INTEGER NOT NULL DEFAULT 65,
-      is_published INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS mock_tests (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      chapter_id INTEGER NOT NULL,
-      title TEXT NOT NULL,
-      description TEXT DEFAULT '',
-      duration_minutes INTEGER NOT NULL DEFAULT 15,
-      pass_percentage INTEGER NOT NULL DEFAULT 65,
-      is_published INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS chapter_resources (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      chapter_id INTEGER NOT NULL,
-      type TEXT NOT NULL CHECK (type IN ('syllabus', 'material', 'video')),
-      title TEXT NOT NULL,
-      content TEXT DEFAULT '',
-      url TEXT DEFAULT '',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS questions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      chapter_id INTEGER NOT NULL,
-      test_id INTEGER,
-      question_text TEXT NOT NULL,
-      option_a TEXT NOT NULL,
-      option_b TEXT NOT NULL,
-      option_c TEXT NOT NULL,
-      option_d TEXT NOT NULL,
-      correct_option TEXT NOT NULL CHECK (correct_option IN ('A', 'B', 'C', 'D')),
-      explanation TEXT DEFAULT '',
-      k_level TEXT DEFAULT 'K2',
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE,
-      FOREIGN KEY (test_id) REFERENCES mock_tests(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS test_attempts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id INTEGER NOT NULL,
-      chapter_id INTEGER NOT NULL,
-      test_id INTEGER,
-      status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress', 'completed', 'timed_out')),
-      started_at TEXT NOT NULL,
-      expires_at TEXT NOT NULL,
-      completed_at TEXT,
-      total_questions INTEGER NOT NULL DEFAULT 0,
-      correct_count INTEGER NOT NULL DEFAULT 0,
-      score_percentage REAL NOT NULL DEFAULT 0,
-      passed INTEGER NOT NULL DEFAULT 0,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (chapter_id) REFERENCES chapters(id) ON DELETE CASCADE,
-      FOREIGN KEY (test_id) REFERENCES mock_tests(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS attempt_answers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      attempt_id INTEGER NOT NULL,
-      question_id INTEGER NOT NULL,
-      selected_option TEXT CHECK (selected_option IN ('A', 'B', 'C', 'D')),
-      is_flagged INTEGER NOT NULL DEFAULT 0,
-      is_correct INTEGER NOT NULL DEFAULT 0,
-      UNIQUE(attempt_id, question_id),
-      FOREIGN KEY (attempt_id) REFERENCES test_attempts(id) ON DELETE CASCADE,
-      FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE
-    );
-  `);
-
-  // Safe migrations for existing databases
-  if (!hasColumn('questions', 'test_id')) {
-    db.exec('ALTER TABLE questions ADD COLUMN test_id INTEGER REFERENCES mock_tests(id) ON DELETE CASCADE;');
-  }
-  if (!hasColumn('test_attempts', 'test_id')) {
-    db.exec('ALTER TABLE test_attempts ADD COLUMN test_id INTEGER REFERENCES mock_tests(id) ON DELETE CASCADE;');
-  }
-  if (!hasColumn('test_attempts', 'exam_mode')) {
-    db.exec("ALTER TABLE test_attempts ADD COLUMN exam_mode TEXT NOT NULL DEFAULT 'chapter';");
-  }
-  if (!hasColumn('test_attempts', 'simulator_number')) {
-    db.exec('ALTER TABLE test_attempts ADD COLUMN simulator_number INTEGER;');
-  }
-  if (!hasColumn('users', 'phone')) {
-    db.exec("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT '';");
-  }
+export interface MockTestDoc {
+  id: number;
+  chapter_id: number;
+  title: string;
+  description: string;
+  duration_minutes: number;
+  pass_percentage: number;
+  is_published: number;
+  created_at: string;
 }
 
-export function migrateChapterQuestionsToTests() {
-  const chaptersWithOrphans = db
-    .prepare(`
-      SELECT DISTINCT c.id, c.title, c.duration_minutes, c.pass_percentage, c.is_published
-      FROM chapters c
-      JOIN questions q ON q.chapter_id = c.id
-      WHERE q.test_id IS NULL
-    `)
-    .all() as Array<{
-      id: number;
-      title: string;
-      duration_minutes: number;
-      pass_percentage: number;
-      is_published: number;
-    }>;
+export interface ChapterResourceDoc {
+  id: number;
+  chapter_id: number;
+  type: 'syllabus' | 'material' | 'video';
+  title: string;
+  content: string;
+  url: string;
+  created_at: string;
+}
 
-  for (const ch of chaptersWithOrphans) {
-    let existingTest = db
-      .prepare('SELECT id FROM mock_tests WHERE chapter_id = ? ORDER BY id ASC LIMIT 1')
-      .get(ch.id) as { id: number } | undefined;
+export interface QuestionDoc {
+  id: number;
+  chapter_id: number;
+  test_id: number | null;
+  question_text: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_option: 'A' | 'B' | 'C' | 'D';
+  explanation: string;
+  k_level: string;
+  created_at: string;
+}
 
-    if (!existingTest) {
-      const res = db
-        .prepare(`
-          INSERT INTO mock_tests (chapter_id, title, description, duration_minutes, pass_percentage, is_published)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          ch.id,
-          'Mock Test 1',
-          `Practice test for ${ch.title}`,
-          ch.duration_minutes,
-          ch.pass_percentage,
-          ch.is_published
-        );
-      existingTest = { id: Number(res.lastInsertRowid) };
+export interface TestAttemptDoc {
+  id: number;
+  user_id: number;
+  chapter_id: number;
+  test_id: number | null;
+  exam_mode: 'chapter' | 'simulator';
+  simulator_number: number | null;
+  status: 'in_progress' | 'completed' | 'timed_out';
+  started_at: string;
+  expires_at: string;
+  completed_at: string | null;
+  total_questions: number;
+  correct_count: number;
+  score_percentage: number;
+  passed: number;
+}
+
+export interface AttemptAnswerDoc {
+  id: number;
+  attempt_id: number;
+  question_id: number;
+  selected_option: 'A' | 'B' | 'C' | 'D' | null;
+  is_flagged: number;
+  is_correct: number;
+}
+
+interface CounterDoc {
+  _id: string;
+  seq: number;
+}
+
+let client: MongoClient | null = null;
+let database: Db | null = null;
+
+export function getDb(): Db {
+  if (!database) {
+    throw new Error('MongoDB is not connected yet. Call initDatabase() first.');
+  }
+  return database;
+}
+
+export function collections() {
+  const d = getDb();
+  return {
+    counters: d.collection<CounterDoc>('counters'),
+    users: d.collection<UserDoc>('users'),
+    chapters: d.collection<ChapterDoc>('chapters'),
+    mockTests: d.collection<MockTestDoc>('mock_tests'),
+    chapterResources: d.collection<ChapterResourceDoc>('chapter_resources'),
+    questions: d.collection<QuestionDoc>('questions'),
+    testAttempts: d.collection<TestAttemptDoc>('test_attempts'),
+    attemptAnswers: d.collection<AttemptAnswerDoc>('attempt_answers'),
+  };
+}
+
+export async function getNextSequence(name: string): Promise<number> {
+  const res = await collections().counters.findOneAndUpdate(
+    { _id: name },
+    { $inc: { seq: 1 } },
+    { upsert: true, returnDocument: 'after' }
+  );
+  return res!.seq;
+}
+
+export async function getNextSequenceBatch(name: string, count: number): Promise<number> {
+  if (count <= 0) return 0;
+  const res = await collections().counters.findOneAndUpdate(
+    { _id: name },
+    { $inc: { seq: count } },
+    { upsert: true, returnDocument: 'after' }
+  );
+  return res!.seq - count + 1;
+}
+
+export async function initDatabase(): Promise<void> {
+  if (database) return;
+
+  const uri = process.env.MONGODB_URI?.trim();
+  if (!uri) {
+    throw new Error(
+      'MONGODB_URI environment variable is not set. Add your MongoDB Atlas connection string to .env or Render Environment Variables.'
+    );
+  }
+
+  const dbName = process.env.MONGODB_DB_NAME?.trim() || 'istqb_mock';
+  client = new MongoClient(uri);
+  await client.connect();
+  database = client.db(dbName);
+
+  const cols = collections();
+  await Promise.all([
+    cols.users.createIndex({ id: 1 }, { unique: true }),
+    cols.users.createIndex({ email: 1 }, { unique: true }),
+    cols.users.createIndex(
+      { google_id: 1 },
+      { unique: true, partialFilterExpression: { google_id: { $type: 'string', $gt: '' } } }
+    ),
+    cols.chapters.createIndex({ id: 1 }, { unique: true }),
+    cols.chapters.createIndex({ chapter_number: 1, id: 1 }),
+    cols.mockTests.createIndex({ id: 1 }, { unique: true }),
+    cols.mockTests.createIndex({ chapter_id: 1, id: 1 }),
+    cols.chapterResources.createIndex({ id: 1 }, { unique: true }),
+    cols.chapterResources.createIndex({ chapter_id: 1, id: 1 }),
+    cols.questions.createIndex({ id: 1 }, { unique: true }),
+    cols.questions.createIndex({ chapter_id: 1, id: 1 }),
+    cols.questions.createIndex({ test_id: 1, id: 1 }),
+    cols.testAttempts.createIndex({ id: 1 }, { unique: true }),
+    cols.testAttempts.createIndex({ user_id: 1, status: 1 }),
+    cols.testAttempts.createIndex({ test_id: 1 }),
+    cols.testAttempts.createIndex({ chapter_id: 1 }),
+    cols.attemptAnswers.createIndex({ id: 1 }, { unique: true }),
+    cols.attemptAnswers.createIndex({ attempt_id: 1, question_id: 1 }, { unique: true }),
+  ]);
+
+  console.log(`Connected to MongoDB Atlas database "${dbName}".`);
+}
+
+export async function migrateChapterQuestionsToTests(): Promise<void> {
+  const cols = collections();
+  const orphanQuestions = await cols.questions.find({ test_id: null }).toArray();
+  if (orphanQuestions.length === 0) return;
+
+  const chapterIds = [...new Set(orphanQuestions.map((q) => q.chapter_id))];
+  const chapters = await cols.chapters.find({ id: { $in: chapterIds } }).toArray();
+
+  for (const ch of chapters) {
+    const existingTest = await cols.mockTests.findOne({ chapter_id: ch.id }, { sort: { id: 1 } });
+    let testId = existingTest?.id;
+
+    if (!testId) {
+      testId = await getNextSequence('mock_tests');
+      const newTest: MockTestDoc = {
+        id: testId,
+        chapter_id: ch.id,
+        title: 'Mock Test 1',
+        description: `Practice test for ${ch.title}`,
+        duration_minutes: ch.duration_minutes,
+        pass_percentage: ch.pass_percentage,
+        is_published: ch.is_published,
+        created_at: new Date().toISOString(),
+      };
+      await cols.mockTests.insertOne(newTest);
     }
 
-    db.prepare('UPDATE questions SET test_id = ? WHERE chapter_id = ? AND test_id IS NULL').run(
-      existingTest.id,
-      ch.id
+    await cols.questions.updateMany(
+      { chapter_id: ch.id, test_id: null },
+      { $set: { test_id: testId } }
     );
-    db.prepare('UPDATE test_attempts SET test_id = ? WHERE chapter_id = ? AND test_id IS NULL').run(
-      existingTest.id,
-      ch.id
+    await cols.testAttempts.updateMany(
+      { chapter_id: ch.id, test_id: null },
+      { $set: { test_id: testId } }
     );
   }
+}
+
+export function stripMongoId<T extends Record<string, unknown>>(doc: T): Omit<T, '_id'> {
+  const { _id: _unused, ...rest } = doc;
+  return rest;
 }

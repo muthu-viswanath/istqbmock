@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { db } from './db.ts';
+import {
+  collections,
+  getNextSequenceBatch,
+  type ChapterDoc,
+  type ChapterResourceDoc,
+  type MockTestDoc,
+  type QuestionDoc,
+} from './db.ts';
 
 interface SeedData {
   chapters: Array<{
@@ -61,12 +68,15 @@ function syncMaterialAssets() {
   }
 }
 
-export function seedIfEmpty() {
+export async function seedIfEmpty(): Promise<void> {
   syncMaterialAssets();
 
-  const chapterCount = (db.prepare('SELECT COUNT(*) as count FROM chapters').get() as { count: number }).count;
-  const questionCount = (db.prepare('SELECT COUNT(*) as count FROM questions').get() as { count: number }).count;
-  const attemptCount = (db.prepare('SELECT COUNT(*) as count FROM test_attempts').get() as { count: number }).count;
+  const cols = collections();
+  const [chapterCount, questionCount, attemptCount] = await Promise.all([
+    cols.chapters.countDocuments(),
+    cols.questions.countDocuments(),
+    cols.testAttempts.countDocuments(),
+  ]);
 
   // Skip if already seeded with the full bank (or if users already have attempts)
   if (chapterCount > 0 && (questionCount > 25 || attemptCount > 0)) {
@@ -81,89 +91,95 @@ export function seedIfEmpty() {
 
   const data = JSON.parse(fs.readFileSync(seedPath, 'utf8')) as SeedData;
 
-  const insertChapter = db.prepare(`
-    INSERT INTO chapters (chapter_number, title, description, syllabus_version, duration_minutes, pass_percentage, is_published)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertTest = db.prepare(`
-    INSERT INTO mock_tests (chapter_id, title, description, duration_minutes, pass_percentage, is_published)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  const insertQuestion = db.prepare(`
-    INSERT INTO questions (chapter_id, test_id, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, k_level)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertResource = db.prepare(`
-    INSERT INTO chapter_resources (chapter_id, type, title, content, url)
-    VALUES (?, ?, ?, ?, ?)
-  `);
-
-  db.exec('BEGIN;');
-  try {
-    // If upgrading from the initial 21-question starter seed with 0 attempts, replace cleanly
-    if (chapterCount > 0) {
-      db.exec('DELETE FROM chapter_resources; DELETE FROM questions; DELETE FROM mock_tests; DELETE FROM chapters;');
-    }
-
-    const chapterIdMap = new Map<number, number>();
-    for (const ch of data.chapters) {
-      const res = insertChapter.run(
-        ch.chapter_number,
-        ch.title,
-        ch.description,
-        ch.syllabus_version,
-        ch.duration_minutes,
-        ch.pass_percentage,
-        ch.is_published
-      );
-      chapterIdMap.set(ch.id, Number(res.lastInsertRowid));
-    }
-
-    const testIdMap = new Map<number, number>();
-    for (const t of data.tests) {
-      const newChapterId = chapterIdMap.get(t.chapter_id);
-      if (!newChapterId) continue;
-      const res = insertTest.run(
-        newChapterId,
-        t.title,
-        t.description,
-        t.duration_minutes,
-        t.pass_percentage,
-        t.is_published
-      );
-      testIdMap.set(t.id, Number(res.lastInsertRowid));
-    }
-
-    for (const q of data.questions) {
-      const newChapterId = chapterIdMap.get(q.chapter_id);
-      const newTestId = q.test_id ? testIdMap.get(q.test_id) ?? null : null;
-      if (!newChapterId) continue;
-      insertQuestion.run(
-        newChapterId,
-        newTestId,
-        q.question_text,
-        q.option_a,
-        q.option_b,
-        q.option_c,
-        q.option_d,
-        q.correct_option,
-        q.explanation,
-        q.k_level
-      );
-    }
-
-    for (const r of data.resources) {
-      const newChapterId = chapterIdMap.get(r.chapter_id);
-      if (!newChapterId) continue;
-      insertResource.run(newChapterId, r.type, r.title, r.content, r.url);
-    }
-
-    db.exec('COMMIT;');
-    console.log(
-      `Seeded ${data.chapters.length} chapters, ${data.tests.length} mock tests, ${data.questions.length} questions, and ${data.resources.length} resources.`
-    );
-  } catch (err) {
-    db.exec('ROLLBACK;');
-    throw err;
+  if (chapterCount > 0) {
+    await Promise.all([
+      cols.chapterResources.deleteMany({}),
+      cols.questions.deleteMany({}),
+      cols.mockTests.deleteMany({}),
+      cols.chapters.deleteMany({}),
+    ]);
   }
+
+  const now = new Date().toISOString();
+
+  const chapterStartId = await getNextSequenceBatch('chapters', data.chapters.length);
+  const chapterIdMap = new Map<number, number>();
+  const chapterDocs: ChapterDoc[] = data.chapters.map((ch, idx) => {
+    const newId = chapterStartId + idx;
+    chapterIdMap.set(ch.id, newId);
+    return {
+      id: newId,
+      chapter_number: ch.chapter_number,
+      title: ch.title,
+      description: ch.description,
+      syllabus_version: ch.syllabus_version,
+      duration_minutes: ch.duration_minutes,
+      pass_percentage: ch.pass_percentage,
+      is_published: ch.is_published,
+      created_at: now,
+    };
+  });
+  if (chapterDocs.length > 0) {
+    await cols.chapters.insertMany(chapterDocs);
+  }
+
+  const validTests = data.tests.filter((t) => chapterIdMap.has(t.chapter_id));
+  const testStartId = await getNextSequenceBatch('mock_tests', validTests.length);
+  const testIdMap = new Map<number, number>();
+  const testDocs: MockTestDoc[] = validTests.map((t, idx) => {
+    const newId = testStartId + idx;
+    testIdMap.set(t.id, newId);
+    return {
+      id: newId,
+      chapter_id: chapterIdMap.get(t.chapter_id)!,
+      title: t.title,
+      description: t.description,
+      duration_minutes: t.duration_minutes,
+      pass_percentage: t.pass_percentage,
+      is_published: t.is_published,
+      created_at: now,
+    };
+  });
+  if (testDocs.length > 0) {
+    await cols.mockTests.insertMany(testDocs);
+  }
+
+  const validQuestions = data.questions.filter((q) => chapterIdMap.has(q.chapter_id));
+  const questionStartId = await getNextSequenceBatch('questions', validQuestions.length);
+  const questionDocs: QuestionDoc[] = validQuestions.map((q, idx) => ({
+    id: questionStartId + idx,
+    chapter_id: chapterIdMap.get(q.chapter_id)!,
+    test_id: q.test_id ? testIdMap.get(q.test_id) ?? null : null,
+    question_text: q.question_text,
+    option_a: q.option_a,
+    option_b: q.option_b,
+    option_c: q.option_c,
+    option_d: q.option_d,
+    correct_option: q.correct_option,
+    explanation: q.explanation,
+    k_level: q.k_level,
+    created_at: now,
+  }));
+  if (questionDocs.length > 0) {
+    await cols.questions.insertMany(questionDocs);
+  }
+
+  const validResources = data.resources.filter((r) => chapterIdMap.has(r.chapter_id));
+  const resourceStartId = await getNextSequenceBatch('chapter_resources', validResources.length);
+  const resourceDocs: ChapterResourceDoc[] = validResources.map((r, idx) => ({
+    id: resourceStartId + idx,
+    chapter_id: chapterIdMap.get(r.chapter_id)!,
+    type: r.type,
+    title: r.title,
+    content: r.content,
+    url: r.url,
+    created_at: now,
+  }));
+  if (resourceDocs.length > 0) {
+    await cols.chapterResources.insertMany(resourceDocs);
+  }
+
+  console.log(
+    `Seeded MongoDB with ${chapterDocs.length} chapters, ${testDocs.length} tests, ${questionDocs.length} questions, ${resourceDocs.length} resources.`
+  );
 }

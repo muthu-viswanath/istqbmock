@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
-import { db } from './db.ts';
+import { collections, getNextSequence } from './db.ts';
 
 export interface AuthUser {
   id: number;
@@ -85,21 +85,26 @@ export function clearSessionCookie(res: Response) {
   res.clearCookie(COOKIE_NAME, { path: '/' });
 }
 
-export function attachUser(req: Request, _res: Response, next: NextFunction) {
-  const token = req.cookies?.[COOKIE_NAME];
-  if (!token) return next();
+export async function attachUser(req: Request, _res: Response, next: NextFunction) {
+  try {
+    const token = req.cookies?.[COOKIE_NAME];
+    if (!token) return next();
 
-  const decoded = verifyToken<{ uid: number }>(token);
-  if (!decoded?.uid) return next();
+    const decoded = verifyToken<{ uid: number }>(token);
+    if (!decoded?.uid) return next();
 
-  const user = db
-    .prepare('SELECT id, email, name, avatar_url, phone, role FROM users WHERE id = ?')
-    .get(decoded.uid) as AuthUser | undefined;
+    const user = await collections().users.findOne(
+      { id: decoded.uid },
+      { projection: { _id: 0, id: 1, email: 1, name: 1, avatar_url: 1, phone: 1, role: 1 } }
+    );
 
-  if (user) {
-    req.user = user;
+    if (user) {
+      req.user = user as AuthUser;
+    }
+    next();
+  } catch (err) {
+    next(err);
   }
-  next();
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
@@ -119,38 +124,67 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-export function upsertGoogleUser(profile: {
+export async function upsertGoogleUser(profile: {
   googleId: string;
   email: string;
   name: string;
   avatarUrl: string;
-}): AuthUser {
+}): Promise<AuthUser> {
   const normalizedEmail = profile.email.trim().toLowerCase();
   const isAdmin = getAdminEmails().has(normalizedEmail);
   const role: 'admin' | 'student' = isAdmin ? 'admin' : 'student';
+  const users = collections().users;
 
-  const existing = db
-    .prepare('SELECT id, role FROM users WHERE google_id = ? OR email = ?')
-    .get(profile.googleId, normalizedEmail) as { id: number; role: 'admin' | 'student' } | undefined;
+  const existing = await users.findOne({
+    $or: [{ google_id: profile.googleId }, { email: normalizedEmail }],
+  });
 
   if (existing) {
     const finalRole = isAdmin ? 'admin' : existing.role;
-    db.prepare(
-      'UPDATE users SET google_id = ?, email = ?, name = ?, avatar_url = ?, role = ? WHERE id = ?'
-    ).run(profile.googleId, normalizedEmail, profile.name, profile.avatarUrl, finalRole, existing.id);
+    await users.updateOne(
+      { id: existing.id },
+      {
+        $set: {
+          google_id: profile.googleId,
+          email: normalizedEmail,
+          name: profile.name,
+          avatar_url: profile.avatarUrl,
+          role: finalRole,
+        },
+      }
+    );
 
-    return db
-      .prepare('SELECT id, email, name, avatar_url, phone, role FROM users WHERE id = ?')
-      .get(existing.id) as unknown as AuthUser;
+    return {
+      id: existing.id,
+      email: normalizedEmail,
+      name: profile.name,
+      avatar_url: profile.avatarUrl,
+      phone: existing.phone || '',
+      role: finalRole,
+    };
   }
 
-  const res = db
-    .prepare('INSERT INTO users (google_id, email, name, avatar_url, role) VALUES (?, ?, ?, ?, ?)')
-    .run(profile.googleId, normalizedEmail, profile.name, profile.avatarUrl, role);
+  const id = await getNextSequence('users');
+  const newUser = {
+    id,
+    google_id: profile.googleId,
+    email: normalizedEmail,
+    name: profile.name,
+    avatar_url: profile.avatarUrl,
+    phone: '',
+    role,
+    created_at: new Date().toISOString(),
+  };
+  await users.insertOne(newUser);
 
-  return db
-    .prepare('SELECT id, email, name, avatar_url, phone, role FROM users WHERE id = ?')
-    .get(Number(res.lastInsertRowid)) as unknown as AuthUser;
+  return {
+    id,
+    email: newUser.email,
+    name: newUser.name,
+    avatar_url: newUser.avatar_url,
+    phone: newUser.phone,
+    role: newUser.role,
+  };
 }
 
 export function createOAuthStateCookie(res: Response): string {

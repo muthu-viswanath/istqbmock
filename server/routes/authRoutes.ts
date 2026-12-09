@@ -100,7 +100,7 @@ authRouter.get('/google/callback', async (req, res) => {
       picture?: string;
     };
 
-    const user = upsertGoogleUser({
+    const user = await upsertGoogleUser({
       googleId: profile.sub,
       email: profile.email,
       name: profile.name || profile.email.split('@')[0],
@@ -122,24 +122,28 @@ function safeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-authRouter.post('/admin-login', (req, res) => {
-  const username = String(req.body?.username || '').trim();
-  const password = String(req.body?.password || '');
+authRouter.post('/admin-login', async (req, res, next) => {
+  try {
+    const username = String(req.body?.username || '').trim();
+    const password = String(req.body?.password || '');
 
-  const expectedUsername = process.env.ADMIN_USERNAME || 'admin';
-  const expectedPassword = process.env.ADMIN_PASSWORD || 'admin123';
+    const expectedUsername = process.env.ADMIN_USERNAME || 'admin';
+    const expectedPassword = process.env.ADMIN_PASSWORD || 'admin123';
 
-  if (!safeEqual(username, expectedUsername) || !safeEqual(password, expectedPassword)) {
-    return res.status(401).json({ error: 'Invalid admin username or password.' });
+    if (!safeEqual(username, expectedUsername) || !safeEqual(password, expectedPassword)) {
+      return res.status(401).json({ error: 'Invalid admin username or password.' });
+    }
+
+    const user = await upsertGoogleUser({
+      googleId: 'local-admin',
+      email: 'admin@istqb-mock.local',
+      name: 'ISTQB Admin',
+      avatarUrl: '',
+    });
+
+    setSessionCookie(res, user.id);
+    res.json({ user });
+  } catch (err) {
+    next(err);
   }
-
-  const user = upsertGoogleUser({
-    googleId: 'local-admin',
-    email: 'admin@istqb-mock.local',
-    name: 'ISTQB Admin',
-    avatarUrl: '',
-  });
-
-  setSessionCookie(res, user.id);
-  res.json({ user });
 });
